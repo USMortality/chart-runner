@@ -16,11 +16,43 @@ export function getRunningProcesses() {
   return runningProcesses;
 }
 
-async function downloadScript(rawUrl: string, dest: string): Promise<void> {
-  const res = await fetch(rawUrl);
+async function getLatestGistRawUrl(
+  githubGistId: string,
+  filename: string
+): Promise<string | null> {
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github.v3+json",
+    "User-Agent": "chart-runner",
+  };
+  if (process.env.GITHUB_TOKEN) {
+    headers.Authorization = `token ${process.env.GITHUB_TOKEN}`;
+  }
+
+  const res = await fetch(`https://api.github.com/gists/${githubGistId}`, {
+    headers,
+  });
+  if (!res.ok) return null;
+
+  const gist = await res.json();
+  return gist.files?.[filename]?.raw_url || null;
+}
+
+async function downloadScript(
+  rawUrl: string,
+  dest: string,
+  githubGistId?: string,
+  filename?: string
+): Promise<string> {
+  let url = rawUrl;
+  if (githubGistId && filename) {
+    url = (await getLatestGistRawUrl(githubGistId, filename)) || rawUrl;
+  }
+
+  const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to download script: ${res.status}`);
   const text = await res.text();
   await writeFile(dest, text);
+  return url;
 }
 
 function runRscript(
@@ -111,7 +143,21 @@ export async function runJob(
 
       // Download the R script
       const scriptPath = join(workDir, gist.filename);
-      await downloadScript(gist.rawUrl, scriptPath);
+      const rawUrl = await downloadScript(
+        gist.rawUrl,
+        scriptPath,
+        gist.githubId,
+        gist.filename
+      );
+      if (rawUrl !== gist.rawUrl) {
+        db.update(schema.gists)
+          .set({
+            rawUrl,
+            updatedAt: new Date().toISOString(),
+          })
+          .where(eq(schema.gists.id, gist.id))
+          .run();
+      }
 
       // Run Rscript
       const resultPromise = runRscript(scriptPath, workDir);
