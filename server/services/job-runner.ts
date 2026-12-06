@@ -5,6 +5,7 @@ import { tmpdir } from "os";
 import { eq, and, ne } from "drizzle-orm";
 import { useDb, schema } from "../database";
 import { uploadPng, ensureBucket } from "./minio-upload";
+import { pushFixToGist } from "./gist-push";
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 2000;
@@ -321,7 +322,7 @@ export function createJobRun(
 
 export async function runFixedJob(
   jobId: number,
-  gist: { id: number; filename: string },
+  gist: { id: number; githubId: string; filename: string },
   fixedScript: string,
   explanation?: string
 ): Promise<void> {
@@ -378,11 +379,31 @@ export async function runFixedJob(
       // Upload failed, still mark success
     }
 
+    let pushMessage = "";
+    try {
+      const { rawUrl } = await pushFixToGist(
+        gist.githubId,
+        gist.filename,
+        fixedScript
+      );
+      if (rawUrl) {
+        db.update(schema.gists)
+          .set({ rawUrl, updatedAt: new Date().toISOString() })
+          .where(eq(schema.gists.id, gist.id))
+          .run();
+      }
+      pushMessage = "[AUTO-PUSHED] Fixed script updated the GitHub Gist.\n";
+    } catch (error: any) {
+      const reason = error?.message || String(error);
+      pushMessage = `[WARNING] Script succeeded, but automatic Gist push failed: ${reason}\n`;
+      console.error(`[fix] Auto-push for job ${jobId} failed:`, reason);
+    }
+
     db.update(schema.jobRuns)
       .set({
         status: "success",
         finishedAt: new Date().toISOString(),
-        outputLog: "[Claude-fixed script]\n" + result.stdout,
+        outputLog: "[Claude-fixed script]\n" + result.stdout + "\n" + pushMessage,
         pngFiles: JSON.stringify(uploadedPaths.length ? uploadedPaths : pngFiles),
       })
       .where(eq(schema.jobRuns.id, jobId))

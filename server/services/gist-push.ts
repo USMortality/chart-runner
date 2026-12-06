@@ -2,7 +2,7 @@ export async function pushFixToGist(
   githubGistId: string,
   filename: string,
   content: string
-): Promise<void> {
+): Promise<{ rawUrl: string | null }> {
   const token = process.env.GITHUB_TOKEN;
   if (!token) {
     throw new Error("GITHUB_TOKEN not set");
@@ -29,4 +29,7 @@ export async function pushFixToGist(
     const body = await res.text();
     throw new Error(`GitHub API error: ${res.status} ${body}`);
   }
+
+  const gist = await res.json();
+  return { rawUrl: gist.files?.[filename]?.raw_url || null };
 }
