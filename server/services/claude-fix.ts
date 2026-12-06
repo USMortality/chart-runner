@@ -39,7 +39,8 @@ ${errorLog}
   for await (const message of query({
     prompt,
     options: {
-      model: "claude-sonnet-4-5-20250929",
+      // Resolve through Claude Code so OAuth accounts use an available Sonnet model.
+      model: "sonnet",
       maxTurns: 1,
       tools: [],
       settingSources: [],
