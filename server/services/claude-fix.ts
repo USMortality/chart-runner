@@ -1,24 +1,27 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { query } from "@anthropic-ai/claude-agent-sdk";
 
 export async function fixScript(
   script: string,
   errorLog: string,
   filename: string
 ): Promise<{ fixedScript: string; explanation: string }> {
+  const oauthToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
-    throw new Error("ANTHROPIC_API_KEY not set");
+  if (!oauthToken && !apiKey) {
+    throw new Error(
+      "Set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY to enable Claude fixes"
+    );
   }
 
-  const client = new Anthropic({ apiKey });
+  const claudeEnv = { ...process.env };
+  if (oauthToken) {
+    claudeEnv.CLAUDE_CODE_OAUTH_TOKEN = oauthToken;
+    delete claudeEnv.ANTHROPIC_API_KEY;
+  } else {
+    claudeEnv.ANTHROPIC_API_KEY = apiKey;
+  }
 
-  const message = await client.messages.create({
-    model: "claude-sonnet-4-5-20250929",
-    max_tokens: 8192,
-    messages: [
-      {
-        role: "user",
-        content: `This R script "${filename}" failed with the following error. Please fix it.
+  const prompt = `This R script "${filename}" failed with the following error. Please fix it.
 
 Return ONLY the fixed R script inside a \`\`\`r code block, followed by a brief explanation of what you changed.
 
@@ -30,27 +33,36 @@ ${script}
 ## Error
 \`\`\`
 ${errorLog}
-\`\`\``,
-      },
-    ],
-  });
+\`\`\``;
 
-  const firstBlock = message.content[0];
-  const text =
-    firstBlock && firstBlock.type === "text" ? firstBlock.text : "";
+  let response = "";
+  for await (const message of query({
+    prompt,
+    options: {
+      model: "claude-sonnet-4-5-20250929",
+      maxTurns: 1,
+      tools: [],
+      settingSources: [],
+      persistSession: false,
+      cwd: "/tmp",
+      env: claudeEnv,
+    },
+  })) {
+    if (message.type === "result") {
+      if (message.subtype !== "success" || message.is_error) {
+        throw new Error(message.result || "Claude Agent SDK request failed");
+      }
+      response = message.result;
+    }
+  }
 
-  // Extract R code block
-  const codeMatch = text.match(/```r\n([\s\S]*?)```/);
+  const codeMatch = response.match(/```r\s*([\s\S]*?)```/i);
   if (!codeMatch) {
     throw new Error("Claude did not return a valid R code block");
   }
 
   const fixedScript = codeMatch[1]!.trim();
-
-  // Extract explanation (everything after the code block)
-  const explanation = text
-    .slice(text.indexOf("```", text.indexOf("```r") + 4) + 3)
-    .trim();
+  const explanation = response.slice(codeMatch.index! + codeMatch[0].length).trim();
 
   return { fixedScript, explanation };
 }

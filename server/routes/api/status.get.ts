@@ -58,7 +58,9 @@ export default defineEventHandler(async (event) => {
     gistPrefix: process.env.GIST_PREFIX || "chart_",
     githubUser: process.env.GITHUB_USER || "",
     minioConfigured: !!(process.env.MINIO_ACCESS_KEY && process.env.MINIO_SECRET_KEY),
-    claudeConfigured: !!process.env.ANTHROPIC_API_KEY,
+    claudeConfigured: !!(
+      process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY
+    ),
     githubTokenConfigured: !!process.env.GITHUB_TOKEN,
   };
 });
